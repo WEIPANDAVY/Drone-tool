@@ -1,0 +1,538 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>無人機型號｜拆解 / 反向生成 / 報價匯出</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Arial, "Noto Sans TC", sans-serif; margin: 24px; line-height: 1.5; }
+    .wrap { max-width: 1100px; margin: 0 auto; }
+    h1 { font-size: 22px; margin: 0 0 12px; }
+    .grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+    @media (min-width: 980px){ .grid { grid-template-columns: 1fr 1fr; } }
+    .card { border: 1px solid #ddd; border-radius: 12px; padding: 16px; }
+    .muted { color: #666; font-size: 13px; }
+    label { display:block; font-weight: 700; margin-bottom: 6px; }
+    input[type="text"], select {
+      width: 100%; padding: 10px 12px; font-size: 15px; border: 1px solid #ccc; border-radius: 10px;
+      background: #fff;
+    }
+    input.invalid { border-color: #c00; outline: 2px solid rgba(204,0,0,0.12); }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    button { padding: 10px 14px; border: 1px solid #ccc; border-radius: 10px; background: #fff; cursor: pointer; }
+    button:hover { background: #f6f6f6; }
+    button.primary { border-color:#999; }
+    .status-ok { color: #0a7; font-weight: 700; }
+    .status-err { color: #c00; font-weight: 700; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { text-align: left; border-bottom: 1px solid #eee; padding: 10px 6px; vertical-align: top; }
+    th { width: 180px; color: #333; }
+    code { background: #f3f3f3; padding: 2px 6px; border-radius: 6px; }
+    .pill { display:inline-block; padding: 2px 8px; border: 1px solid #ddd; border-radius: 999px; font-size: 12px; color: #555; }
+    .two { display:grid; grid-template-columns: 1fr; gap: 10px; }
+    @media (min-width: 560px){ .two { grid-template-columns: 1fr 1fr; } }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+    .hint { margin-top: 8px; }
+    .hr { height:1px; background:#eee; margin: 14px 0; }
+    .total { font-weight: 900; font-size: 16px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>無人機型號工具 <span class="pill">拆解 / 反向生成 / 報價匯出</span></h1>
+  <div class="muted">
+    格式：<code>前綴(2)</code><code>機架尺寸(2)</code><code>圖傳(1)</code><code>飛控(1)</code><code>電調(1)</code><code>電池(3)</code><code>相機制式(1)</code><br/>
+    電池三碼規則：第1位 <code>0=無電池</code> / <code>1=有電池</code>；第2-3位容量兩位數（例：05=5000mAh），<code>0X=無容量</code>（例：<code>00X</code>）。<br/>
+    ※ 已移除尾碼：型號長度必須剛好 11 碼（不含空白）
+  </div>
+
+  <div class="grid">
+    <!-- 左：輸入型號拆解 -->
+    <div class="card">
+      <div class="row" style="justify-content: space-between;">
+        <div style="font-weight:800;">A. 輸入型號 → 拆解</div>
+        <span id="statusA" class="muted"></span>
+      </div>
+
+      <div style="margin-top:10px;">
+        <label for="modelInput">型號（可含空白）</label>
+        <input id="modelInput" type="text" placeholder="例如：CD07BAB105N 或 CD07 BAB 105 N" autocomplete="off" />
+        <div class="row" style="margin-top:12px;">
+          <button id="btnParse" class="primary">即時拆解</button>
+          <button id="btnCopyText">複製報價文字</button>
+          <button id="btnExportCSV">匯出 Excel(CSV)</button>
+          <button id="btnClearA">清除</button>
+        </div>
+        <div class="hint muted">輸入時會即時做合法性檢查：錯誤會紅框 + 顯示原因。</div>
+      </div>
+
+      <div id="resultA" style="margin-top:10px;"></div>
+      <textarea id="quoteText" style="position:absolute; left:-9999px; top:-9999px;"></textarea>
+    </div>
+
+    <!-- 右：選單反向生成 -->
+    <div class="card">
+      <div class="row" style="justify-content: space-between;">
+        <div style="font-weight:800;">B. 選配件 → 自動產生型號</div>
+        <span id="statusB" class="muted"></span>
+      </div>
+
+      <div class="two" style="margin-top:10px;">
+        <div>
+          <label>前綴</label>
+          <select id="selPrefix"></select>
+        </div>
+        <div>
+          <label>機架尺寸</label>
+          <select id="selFrame"></select>
+        </div>
+
+        <div>
+          <label>圖傳</label>
+          <select id="selVtx"></select>
+        </div>
+        <div>
+          <label>飛控</label>
+          <select id="selFC"></select>
+        </div>
+
+        <div>
+          <label>電調</label>
+          <select id="selESC"></select>
+        </div>
+        <div>
+          <label>相機制式</label>
+          <select id="selCam"></select>
+        </div>
+
+        <div>
+          <label>電池</label>
+          <select id="selBattFlag">
+            <option value="0">0 = 無電池</option>
+            <option value="1">1 = 有電池</option>
+          </select>
+        </div>
+        <div>
+          <label>容量（兩位數）</label>
+          <select id="selCapacity"></select>
+          <div class="muted" style="margin-top:6px;">
+            無電池時會自動變成 <code>0X</code>（顯示為 00X）。
+          </div>
+        </div>
+      </div>
+
+      <div class="hr"></div>
+
+      <div class="row" style="margin-top:12px;">
+        <button id="btnBuild" class="primary">產生型號</button>
+        <button id="btnUseToA">帶入到左側拆解</button>
+        <button id="btnCopyModel">複製型號</button>
+        <button id="btnClearB">重設</button>
+      </div>
+
+      <div id="builtBox" style="margin-top:10px;"></div>
+      <textarea id="modelClipboard" style="position:absolute; left:-9999px; top:-9999px;"></textarea>
+    </div>
+  </div>
+</div>
+
+<script>
+/**
+ * 每個項目改成：{ name, pn, price }
+ * price 建議用「未稅/含稅」由你們決定；這裡先用單價數字
+ * 你只要改這張表，就能改料號/價格，不用動邏輯
+ */
+const MAP = {
+  prefix: {
+    CD: { name: "CHINA DRONE", pn: "", price: 0 }
+  },
+  frame: {
+    "07": { name: "7 吋無人機",  pn: "CD07-CF", price: 0 },
+    "10": { name: "10 吋無人機", pn: "CD10-CF", price: 0 },
+    "13": { name: "13 吋無人機", pn: "CD13-CF", price: 0 },
+    "15": { name: "15 吋無人機", pn: "CD15-CF", price: 0 }
+  },
+  vtx: {
+    A: { name: "5.8G 2.5W", pn: "CVTX5.8G/2.5W", price: 0 },
+    B: { name: "5.8G 4W",   pn: "CVTX5.8G/4W", price: 0 },
+    C: { name: "3.3G 2.5W", pn: "CVTX3.3G/2.5W", price: 0 },
+    D: { name: "3.3G 4W",   pn: "CVTX3.3G/4W", price: 0 },
+    E: { name: "7G 3W",     pn: "CVTX7G/3W", price: 0 }
+  },
+  flight_controller: {
+    A: { name: "飛控 F405", pn: "FC-F405", price: 0 },
+    B: { name: "飛控 F722", pn: "FC-F722", price: 0 }
+  },
+  esc: {
+    A: { name: "電調 435 60A", pn: "ESC-435-60", price: 0 },
+    B: { name: "電調 435 65A", pn: "ESC-435-65", price: 0 }
+  },
+  camera_system: {
+    N: { name: "C102 - NTSC", pn: "CAM-C102-N", price: 0 },
+    P: { name: "C102 - PAL",  pn: "CAM-C102-P", price: 0 }
+  },
+  capacity: {
+    "0X": { name: "無容量",      pn: "", price: 0 },
+    "05": { name: "5000 mAh",    pn: "BAT-CAP-05", price: 0 },
+    "08": { name: "8000 mAh",    pn: "BAT-CAP-08", price: 0 },
+    "10": { name: "10000 mAh",   pn: "BAT-CAP-10", price: 0 },
+   "12": { name: "12000 mAh", pn: "BAT-CAP-12", price: 0 },
+"15": { name: "15000 mAh", pn: "BAT-CAP-15", price: 0 },
+
+    
+  },
+  battery_flag: {
+    "0": { name: "無電池", pn: "", price: 0 },
+    "1": { name: "有電池", pn: "BAT-PACK", price: 0 }
+  }
+};
+
+/** 工具 */
+function normalize(model) { return (model || "").replace(/\s+/g, "").toUpperCase(); }
+function escapeHtml(s){
+  return String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")
+    .replaceAll('"',"&quot;").replaceAll("'","&#039;");
+}
+function setStatus(el, ok, msg){
+  el.innerHTML = ok ? `<span class="status-ok">✔ ${escapeHtml(msg)}</span>` :
+                      `<span class="status-err">✖ ${escapeHtml(msg)}</span>`;
+}
+function getItem(group, code){
+  const obj = MAP[group] && MAP[group][code];
+  return obj ? obj : null;
+}
+function fmtMoney(n){
+  const num = Number(n || 0);
+  return num.toLocaleString("zh-Hant", { maximumFractionDigits: 0 });
+}
+
+function renderBreakdownTable(lines, total){
+  // lines: [{field, code, name, pn, price}]
+  const rows = lines.map(x => `
+    <tr>
+      <th>${escapeHtml(x.field)}</th>
+      <td>
+        <div><span class="mono">${escapeHtml(x.code)}</span> - ${escapeHtml(x.name)}</div>
+        <div class="muted">料號：<span class="mono">${escapeHtml(x.pn || "-")}</span>　單價：<span class="mono">${escapeHtml(fmtMoney(x.price))}</span></div>
+      </td>
+    </tr>
+  `).join("");
+
+  const totalRow = `
+    <tr>
+      <th class="total">總價</th>
+      <td class="total">${escapeHtml(fmtMoney(total))}</td>
+    </tr>
+  `;
+
+  return `<table>${rows}${totalRow}</table>`;
+}
+
+/**
+ * 合法性檢查 + 解析
+ * 固定段位：
+ * prefix(2) frame(2) vtx(1) fc(1) esc(1) battery(3) cam(1)
+ * => 總長 11（不含空白）
+ */
+function validateAndParse(input){
+  const s = normalize(input);
+  const exactLen = 2+2+1+1+1+3+1; // 11
+  if (!s) return { ok:false, err:"請輸入型號" };
+  if (s.length !== exactLen) return { ok:false, err:`型號長度必須剛好 ${exactLen} 碼（目前 ${s.length} 碼）` };
+
+  const prefix = s.slice(0,2);
+  const frame  = s.slice(2,4);
+  const vtxCode = s[4];
+  const fcCode  = s[5];
+  const escCode = s[6];
+  const batteryCode = s.slice(7,10); // 三碼固定
+  const camCode = s.slice(10,11);
+
+  // 基本段位檢查
+  if (!getItem("prefix", prefix)) return { ok:false, err:`未知前綴：${prefix}` };
+  if (!getItem("frame", frame)) return { ok:false, err:`未知機架尺寸：${frame}` };
+  if (!getItem("vtx", vtxCode)) return { ok:false, err:`未知圖傳代碼：${vtxCode}` };
+  if (!getItem("flight_controller", fcCode)) return { ok:false, err:`未知飛控代碼：${fcCode}` };
+  if (!getItem("esc", escCode)) return { ok:false, err:`未知電調代碼：${escCode}` };
+  if (!getItem("camera_system", camCode)) return { ok:false, err:`未知相機制式代碼：${camCode}` };
+
+  // 電池規則：第1位 0/1，第2-3位 兩位數 或 0X
+  const battFlag = batteryCode[0];      // 0/1
+  const capCode  = batteryCode.slice(1,3); // 兩位數或 0X
+
+  const battFlagItem = getItem("battery_flag", battFlag);
+  if (!battFlagItem) return { ok:false, err:`電池第一位只能是 0 或 1（目前為 ${battFlag}）` };
+
+  if (battFlag === "0" && capCode !== "0X"){
+    return { ok:false, err:`無電池時容量位必須是 0X（目前為 ${capCode}）` };
+  }
+  if (capCode !== "0X" && !/^\d{2}$/.test(capCode)){
+    return { ok:false, err:`容量格式錯誤：${capCode}（應為兩位數或 0X）` };
+  }
+
+  const capItem = getItem("capacity", capCode);
+  if (!capItem) return { ok:false, err:`未設定的容量代碼：${capCode}` };
+
+  // 組成報價線
+  const items = [
+    { field:"機架尺寸", code: frame,  ...getItem("frame", frame) },
+    { field:"圖傳", code: vtxCode, ...getItem("vtx", vtxCode) },
+    { field:"飛控", code: fcCode,  ...getItem("flight_controller", fcCode) },
+    { field:"電調", code: escCode, ...getItem("esc", escCode) },
+    { field:"電池", code: battFlag, ...battFlagItem },
+    { field:"容量", code: capCode, ...capItem },
+    { field:"相機制式", code: camCode, ...getItem("camera_system", camCode) }
+  ];
+
+  const total = items.reduce((sum, it) => sum + Number(it.price || 0), 0);
+
+  const parsed = {
+    "輸入型號": input,
+    "前綴": `${prefix} - ${getItem("prefix", prefix).name}`,
+    "機架尺寸": `${frame} - ${getItem("frame", frame).name}`,
+    "圖傳": `${vtxCode} - ${getItem("vtx", vtxCode).name}`,
+    "飛控": `${fcCode} - ${getItem("flight_controller", fcCode).name}`,
+    "電調": `${escCode} - ${getItem("esc", escCode).name}`,
+    "電池": `${battFlag} - ${battFlagItem.name}`,
+    "容量": `${capCode} - ${capItem.name}`,
+    "相機制式": `${camCode} - ${getItem("camera_system", camCode).name}`,
+    "總價": fmtMoney(total)
+  };
+
+  return { ok:true, parsed, items, total, codes:{prefix,frame,vtxCode,fcCode,escCode,batteryCode,camCode, battFlag, capCode} };
+}
+
+/** 報價文字（含 PN/價格/總價） */
+function buildQuoteText(res){
+  const model = normalize(
+    res.codes.prefix + res.codes.frame + res.codes.vtxCode + res.codes.fcCode + res.codes.escCode + res.codes.batteryCode + res.codes.camCode
+  );
+
+  const lines = [];
+  lines.push(`型號：${model}`);
+  lines.push(`------------------------------`);
+  res.items.forEach(it => {
+    lines.push(`${it.field}：${it.code} - ${it.name}（PN:${it.pn || "-"} / 單價:${fmtMoney(it.price)}）`);
+  });
+  lines.push(`------------------------------`);
+  lines.push(`總價：${fmtMoney(res.total)}`);
+  return lines.join("\n");
+}
+
+/** 匯出 CSV（Excel 可開） */
+function downloadCSV(filename, rows){
+  const csvBody = rows.map(r => r.map(cell => {
+    const s = String(cell ?? "");
+    if (/[",\n]/.test(s)) return `"${s.replaceAll('"','""')}"`;
+    return s;
+  }).join(",")).join("\n");
+
+  const csv = "\uFEFF" + csvBody; // ✅ UTF-8 BOM，Excel 才不會中文亂碼
+
+  const blob = new Blob([csv], {type:"text/csv;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** 下拉選單：支援 map value 是 object */
+function fillSelect(selectEl, mapObj){
+  selectEl.innerHTML = "";
+  Object.entries(mapObj).forEach(([code, obj]) => {
+    const opt = document.createElement("option");
+    opt.value = code;
+    opt.textContent = `${code} - ${obj.name}`;
+    selectEl.appendChild(opt);
+  });
+}
+
+const elA = {
+  input: document.getElementById("modelInput"),
+  status: document.getElementById("statusA"),
+  result: document.getElementById("resultA"),
+  btnParse: document.getElementById("btnParse"),
+  btnCopyText: document.getElementById("btnCopyText"),
+  btnExportCSV: document.getElementById("btnExportCSV"),
+  btnClear: document.getElementById("btnClearA"),
+  quoteText: document.getElementById("quoteText"),
+};
+
+const elB = {
+  status: document.getElementById("statusB"),
+  selPrefix: document.getElementById("selPrefix"),
+  selFrame: document.getElementById("selFrame"),
+  selVtx: document.getElementById("selVtx"),
+  selFC: document.getElementById("selFC"),
+  selESC: document.getElementById("selESC"),
+  selCam: document.getElementById("selCam"),
+  selBattFlag: document.getElementById("selBattFlag"),
+  selCapacity: document.getElementById("selCapacity"),
+  btnBuild: document.getElementById("btnBuild"),
+  btnUseToA: document.getElementById("btnUseToA"),
+  btnCopyModel: document.getElementById("btnCopyModel"),
+  btnClear: document.getElementById("btnClearB"),
+  builtBox: document.getElementById("builtBox"),
+  modelClipboard: document.getElementById("modelClipboard"),
+};
+
+fillSelect(elB.selPrefix, MAP.prefix);
+fillSelect(elB.selFrame, MAP.frame);
+fillSelect(elB.selVtx, MAP.vtx);
+fillSelect(elB.selFC, MAP.flight_controller);
+fillSelect(elB.selESC, MAP.esc);
+fillSelect(elB.selCam, MAP.camera_system);
+fillSelect(elB.selCapacity, MAP.capacity);
+
+// 電池下拉用旗標表（0/1）
+fillSelect(elB.selBattFlag, MAP.battery_flag);
+
+function buildModelFromB(){
+  const prefix = elB.selPrefix.value;
+  const frame = elB.selFrame.value;
+  const vtx = elB.selVtx.value;
+  const fc = elB.selFC.value;
+  const esc = elB.selESC.value;
+  const cam = elB.selCam.value;
+
+  const battFlag = elB.selBattFlag.value; // 0/1
+  let cap = elB.selCapacity.value; // 0X / 05 / 08 / 10 / 12 ...
+
+  if (battFlag === "0") cap = "0X"; // 無電池強制 0X
+
+  const batteryCode = battFlag + cap; // 3碼：例如 112 / 00X
+  const model = `${prefix}${frame}${vtx}${fc}${esc}${batteryCode}${cam}`;
+  return model;
+}
+
+/** A：即時拆解 + 檢查 */
+function runA(){
+  const res = validateAndParse(elA.input.value);
+  if (!res.ok){
+    elA.input.classList.add("invalid");
+    setStatus(elA.status, false, res.err);
+    elA.result.innerHTML = "";
+    return null;
+  }
+  elA.input.classList.remove("invalid");
+  setStatus(elA.status, true, "合法型號");
+  elA.result.innerHTML = renderBreakdownTable(res.items, res.total);
+  return res;
+}
+
+elA.btnParse.addEventListener("click", runA);
+elA.input.addEventListener("input", runA);
+
+elA.btnClear.addEventListener("click", () => {
+  elA.input.value = "";
+  elA.input.classList.remove("invalid");
+  elA.status.textContent = "";
+  elA.result.innerHTML = "";
+  elA.input.focus();
+});
+
+elA.btnCopyText.addEventListener("click", async () => {
+  const res = runA();
+  if (!res) return;
+  const text = buildQuoteText(res);
+  try {
+    await navigator.clipboard.writeText(text);
+    setStatus(elA.status, true, "已複製報價文字");
+  } catch {
+    elA.quoteText.value = text;
+    elA.quoteText.select();
+    document.execCommand("copy");
+    setStatus(elA.status, true, "已複製報價文字（fallback）");
+  }
+});
+
+elA.btnExportCSV.addEventListener("click", () => {
+  const res = runA();
+  if (!res) return;
+
+  const model = normalize(
+    res.codes.prefix + res.codes.frame + res.codes.vtxCode + res.codes.fcCode + res.codes.escCode + res.codes.batteryCode + res.codes.camCode
+  );
+
+  const rows = [
+    ["型號", "欄位", "代碼", "名稱", "料號(PN)", "單價"],
+    ...res.items.map(it => [model, it.field, it.code, it.name, it.pn || "", it.price || 0]),
+    [model, "總價", "", "", "", res.total]
+  ];
+
+  const filename = `報價配件清單_${model}.csv`;
+  downloadCSV(filename, rows);
+  setStatus(elA.status, true, "已匯出 CSV（Excel 可開）");
+});
+
+/** B：反向生成 */
+function renderBuilt(model){
+  elB.builtBox.innerHTML = `
+    <div class="muted">產生型號：</div>
+    <div class="mono" style="font-size:18px; font-weight:800; margin-top:6px;">${escapeHtml(model)}</div>
+  `;
+}
+
+function runB(){
+  const model = buildModelFromB();
+  const res = validateAndParse(model);
+  if (!res.ok){
+    setStatus(elB.status, false, res.err);
+  } else {
+    setStatus(elB.status, true, "已產生合法型號");
+  }
+  renderBuilt(model);
+  return model;
+}
+
+elB.btnBuild.addEventListener("click", runB);
+
+// 任一選項改變就即時更新型號
+[
+  elB.selPrefix, elB.selFrame, elB.selVtx, elB.selFC, elB.selESC, elB.selCam,
+  elB.selBattFlag, elB.selCapacity
+].forEach(el => el.addEventListener("input", runB));
+
+elB.btnUseToA.addEventListener("click", () => {
+  const model = runB();
+  elA.input.value = model;
+  runA();
+  elA.input.scrollIntoView({behavior:"smooth", block:"center"});
+});
+
+elB.btnCopyModel.addEventListener("click", async () => {
+  const model = runB();
+  try {
+    await navigator.clipboard.writeText(model);
+    setStatus(elB.status, true, "已複製型號");
+  } catch {
+    elB.modelClipboard.value = model;
+    elB.modelClipboard.select();
+    document.execCommand("copy");
+    setStatus(elB.status, true, "已複製型號（fallback）");
+  }
+});
+
+elB.btnClear.addEventListener("click", () => {
+  elB.selPrefix.selectedIndex = 0;
+  elB.selFrame.selectedIndex = 0;
+  elB.selVtx.selectedIndex = 0;
+  elB.selFC.selectedIndex = 0;
+  elB.selESC.selectedIndex = 0;
+  elB.selCam.selectedIndex = 0;
+  elB.selBattFlag.value = "0";
+  elB.selCapacity.value = "0X";
+  elB.status.textContent = "";
+  elB.builtBox.innerHTML = "";
+  runB();
+});
+
+// 初始跑一次
+runB();
+</script>
+</body>
+</html>
